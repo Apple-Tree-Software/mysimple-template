@@ -35,7 +35,7 @@ private class VersionedPlatform {
     private val json = Json { ignoreUnknownKeys = true }
 
     val engine = MockEngine { request ->
-        if (request.url.encodedPath != "/v1/sync") return@MockEngine respondError(HttpStatusCode.NotFound)
+        if (request.url.encodedPath != "/api/v1/sync") return@MockEngine respondError(HttpStatusCode.NotFound)
         val body = json.decodeFromString<SyncRequest>(request.body.toByteArray().decodeToString())
         sent += body.ops
         val results = body.ops.joinToString(",") { result(it) }

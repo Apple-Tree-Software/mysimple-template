@@ -6,7 +6,7 @@ import app.simpletemplate.shared.AppContainer
 import app.simpletemplate.shared.PlatformNetwork
 import app.simpletemplate.shared.ServerAddress
 import app.simpletemplate.shared.auth.EncryptedSessionStore
-import app.simpletemplate.shared.auth.OidcSettings
+import app.simpletemplate.shared.auth.SignInSettings
 import app.simpletemplate.shared.data.DirectoryFileStorage
 import app.simpletemplate.shared.data.EncryptedDatabase
 import java.io.File
@@ -21,14 +21,11 @@ class SimpleTemplateApplication : Application() {
             server = ServerAddress(
                 store = ServerAddressPreferences(this),
                 defaultBaseUrl = BuildConfig.BASE_URL,
-                defaultIssuer = BuildConfig.OIDC_ISSUER,
                 editable = BuildConfig.DEBUG,
             ),
-            oidcSettings = OidcSettings(
-                issuer = BuildConfig.OIDC_ISSUER,
+            signInSettings = SignInSettings(
                 clientId = BuildConfig.OIDC_CLIENT_ID,
                 redirectUri = "${BuildConfig.OIDC_SCHEME}:/oidc/callback",
-                postLogoutRedirectUri = "${BuildConfig.OIDC_SCHEME}:/oidc/logout",
             ),
             sessionStore = EncryptedSessionStore(this),
             openStore = { EncryptedDatabase.open(this) },

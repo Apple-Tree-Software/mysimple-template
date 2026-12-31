@@ -15,28 +15,29 @@ import io.ktor.utils.io.errors.IOException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.io.encoding.Base64
-import kotlin.io.encoding.ExperimentalEncodingApi
+import software.appletree.signin.codeChallenge
 import kotlin.uuid.Uuid
 
-internal val testOidcSettings = OidcSettings(
-    issuer = "https://auth.test",
-    clientId = "client-1",
+internal val testSignInSettings = SignInSettings(
+    clientId = "simpletemplate-android",
     redirectUri = "eu.mysimple.simpletemplate:/oidc/callback",
-    postLogoutRedirectUri = "eu.mysimple.simpletemplate:/oidc/logout",
 )
 
+/** The app's sign-in over [platform]'s engine, at the test API's address. */
+internal fun testSignIn(platform: FakePlatform) = PlatformSignIn(platform.engine, testSignInSettings) { "https://api.test" }
+
 /**
- * A fake platform and Zitadel: discover, OIDC discovery, the token endpoint (code and refresh
- * grants, numbered tokens), /v1/me (which accepts only the latest access token) and POST /v1/orgs.
+ * A fake platform (Evolve): the token scheme's token and revoke endpoints (code and refresh
+ * grants, numbered tokens), /api/v1/me (which accepts only the latest access token) and POST
+ * /api/v1/orgs.
  */
 internal class FakePlatform {
     var issued = 0
     var refreshStatus: HttpStatusCode = HttpStatusCode.OK
     var offline = false
     val requests = mutableListOf<String>()
-    var lastNonce = ""
     var challenge = ""
+    var revoked = 0
     var userId = Uuid.generateV7()
     val orgA = Uuid.generateV7()
     val orgB = Uuid.generateV7()
@@ -47,25 +48,22 @@ internal class FakePlatform {
 
     val engine = MockEngine { request -> handle(request) }
 
-    @OptIn(ExperimentalEncodingApi::class)
-    private fun idToken(nonce: String) = "h." +
-        Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT).encode("""{"sub":"u","nonce":"$nonce"}""".encodeToByteArray()) + ".s"
-
     private suspend fun MockRequestHandleScope.handle(request: HttpRequestData) = run {
         val path = request.url.encodedPath
-        requests += "${request.method.value} ${request.url.host}$path ${request.headers[HttpHeaders.Authorization] ?: "-"} ${request.headers["X-Org-Id"] ?: "-"}"
+        requests += "${request.method.value} ${request.url.host}$path ${request.headers[HttpHeaders.Authorization] ?: "-"} ${request.headers["Workspace-Id"] ?: "-"}"
         if (offline) throw IOException("offline")
         when (path) {
-            "/v1/auth/discover" -> json("""{"issuer":"https://auth.test","organisation_id":"zorg-1"}""")
-            "/.well-known/openid-configuration" -> json(
-                """{"issuer":"https://auth.test","authorization_endpoint":"https://auth.test/oauth/v2/authorize",""" +
-                    """"token_endpoint":"https://auth.test/oauth/v2/token","end_session_endpoint":"https://auth.test/oidc/v1/end_session"}""",
-            )
-            "/oauth/v2/token" -> {
+            "/api/v1/oauth/revoke" -> {
+                revoked++
+                respond("", HttpStatusCode.NoContent)
+            }
+            "/api/v1/oauth/token" -> {
                 val form = parseQueryString(request.body.toByteArray().decodeToString())
                 when (form["grant_type"]) {
                     "authorization_code" ->
-                        if (form["code"] != "good-code" || pkceChallenge(form["code_verifier"] ?: "") != challenge) {
+                        if (form["code"] != "good-code" || codeChallenge(form["code_verifier"] ?: "") != challenge ||
+                            form["client_id"] != testSignInSettings.clientId || form["redirect_uri"] != testSignInSettings.redirectUri
+                        ) {
                             respond("""{"error":"invalid_grant"}""", HttpStatusCode.BadRequest, jsonHeaders)
                         } else tokens()
                     "refresh_token" ->
@@ -74,13 +72,13 @@ internal class FakePlatform {
                     else -> respondError(HttpStatusCode.BadRequest)
                 }
             }
-            "/v1/me" ->
+            "/api/v1/me" ->
                 if (request.headers[HttpHeaders.Authorization] == "Bearer access-$issued") json(me())
                 else respond(
                     """{"title":"unauthorized","detail":"Invalid or expired access token"}""", HttpStatusCode.Unauthorized,
                     headersOf(HttpHeaders.ContentType to listOf("application/problem+json"), HttpHeaders.WWWAuthenticate to listOf("Bearer")),
                 )
-            "/v1/orgs" -> {
+            "/api/v1/orgs" -> {
                 val body = Json.parseToJsonElement(request.body.toByteArray().decodeToString()).jsonObject
                 val id = body["id"]?.jsonPrimitive?.content ?: Uuid.generateV7().toString()
                 val name = body["display_name"]!!.jsonPrimitive.content
@@ -104,7 +102,7 @@ internal class FakePlatform {
 
     private fun MockRequestHandleScope.tokens() = run {
         issued++
-        json("""{"access_token":"access-$issued","refresh_token":"refresh-$issued","id_token":"${idToken(lastNonce)}","expires_in":900}""")
+        json("""{"access_token":"access-$issued","token_type":"Bearer","refresh_token":"refresh-$issued","expires_in":900,"scope":"read write"}""")
     }
 
     private val jsonHeaders = headersOf(HttpHeaders.ContentType, "application/json")
@@ -112,7 +110,7 @@ internal class FakePlatform {
     private fun MockRequestHandleScope.json(body: String) = respond(body, HttpStatusCode.OK, jsonHeaders)
 }
 
-/** Plays the system browser: checks the authorize request and comes back as Zitadel would. */
+/** Plays the system browser: checks the authorize request and comes back as the platform would. */
 internal class FakeBrowser(
     private val platform: FakePlatform,
     var answer: (String, String) -> String = { redirect, state -> "$redirect?code=good-code&state=$state" },
@@ -121,7 +119,6 @@ internal class FakeBrowser(
     override suspend fun authorize(url: String): String {
         opened += url
         val params = Url(url).parameters
-        platform.lastNonce = params["nonce"]!!
         platform.challenge = params["code_challenge"]!!
         return answer(params["redirect_uri"]!!, params["state"]!!)
     }

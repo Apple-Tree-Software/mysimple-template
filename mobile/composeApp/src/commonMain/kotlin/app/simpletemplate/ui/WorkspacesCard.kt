@@ -41,6 +41,7 @@ fun WorkspacesCard(container: AppContainer, session: Session, onSignIn: () -> Un
     val auth = container.auth
     val account = auth.account
     val local = auth.local
+    val scope = rememberCoroutineScope()
     SectionCard(if (account == null) "You" else "Account and workspaces", Icons.Filled.Person) {
         LabeledValue("Name", session.name)
         if (account == null) {
@@ -70,7 +71,7 @@ fun WorkspacesCard(container: AppContainer, session: Session, onSignIn: () -> Un
             )
         }
         if (local != null) AttachLocalWorkspace(container, local, account.workspaces.filter { it.kind == "MEMBER" })
-        OutlinedButton(onClick = { auth.signOut() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign out") }
+        OutlinedButton(onClick = { scope.launch { auth.signOut() } }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Sign out") }
     }
 }
 

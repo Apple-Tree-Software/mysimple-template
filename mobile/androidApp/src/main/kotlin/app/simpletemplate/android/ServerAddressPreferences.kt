@@ -9,10 +9,11 @@ class ServerAddressPreferences(context: Context) : ServerAddressStore {
     private val prefs = context.getSharedPreferences("server_address", Context.MODE_PRIVATE)
 
     override fun load(): SavedServerAddress? =
-        prefs.getString(BASE_URL, null)?.let { SavedServerAddress(it, prefs.getString(ISSUER, null)) }
+        prefs.getString(BASE_URL, null)?.let { SavedServerAddress(it) }
 
+    // The issuer an older version kept (Zitadel's address) is no longer used: removed on save.
     override fun save(address: SavedServerAddress) {
-        prefs.edit().putString(BASE_URL, address.baseUrl).putString(ISSUER, address.issuer).apply()
+        prefs.edit().putString(BASE_URL, address.baseUrl).remove(ISSUER).apply()
     }
 
     private companion object {

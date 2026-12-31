@@ -1,8 +1,8 @@
 package app.simpletemplate.shared
 
-import app.simpletemplate.shared.auth.OidcClient
+import app.simpletemplate.shared.auth.PlatformSignIn
 import app.simpletemplate.shared.auth.SessionHolder
-import app.simpletemplate.shared.auth.TokenRefusedException
+import app.simpletemplate.shared.auth.SessionTokens
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngine
@@ -28,6 +28,7 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import software.appletree.signin.SignedOut
 import kotlin.uuid.Uuid
 
 @Serializable
@@ -37,14 +38,17 @@ data class HealthStatus(
     val environment: String,
 )
 
-/** Header naming the organisation of a request (contract §2: the token never decides it). */
-const val ORG_HEADER = "X-Org-Id"
+/**
+ * Header naming the organisation (the workspace) of a request on `/api/v1` (contract §2, Evolve ADR
+ * 0119: the token never decides it). The server still reads the older `X-Org-Id` on `/v1`.
+ */
+const val ORG_HEADER = "Workspace-Id"
 
 /**
- * Client for the My Simple ISO platform API (docs/platform.md). The base URL is configuration
- * (build setting). With a [sessions] holder, requests carry the account's access token, refresh
- * it at the platform's Zitadel ([oidc]) when it expires, and name the open workspace's
- * organisation in `X-Org-Id`.
+ * Client for the platform's API, Evolve's `/api/v1` (docs/platform.md). The base URL is
+ * configuration (build setting). With a [sessions] holder, requests carry the account's access
+ * token, refresh it at the platform ([signIn]: the stack's token scheme) when the server refuses
+ * it, and name the open workspace's organisation in `Workspace-Id`.
  *
  * Add the app's own endpoints as methods here (or as extensions next to their wire types, as
  * sync/SyncApi.kt does), with their wire types in a file next to this one (like AuthApi.kt).
@@ -53,7 +57,7 @@ class ApiClient(
     baseUrl: String,
     engine: HttpClientEngine = platformHttpEngine(),
     private val sessions: SessionHolder? = null,
-    private val oidc: OidcClient? = null,
+    private val signIn: PlatformSignIn? = null,
     /** The base URL now, when it can change while the app runs (a development server). */
     private val currentBaseUrl: () -> String = { baseUrl },
 ) {
@@ -84,7 +88,7 @@ class ApiClient(
                 bearer {
                     loadTokens { sessions.account?.let { BearerTokens(it.accessToken, it.refreshToken) } }
                     refreshTokens { refreshSession() }
-                    sendWithoutRequest { "/v1/auth/" !in it.url.buildString() }
+                    sendWithoutRequest { "/oauth/" !in it.url.buildString() }
                 }
             }
             install(organisationHeader)
@@ -94,19 +98,13 @@ class ApiClient(
 
     suspend fun health(): HealthStatus = http.get("health").body()
 
-    /** Which Zitadel organisation [email] signs in to. Rate-limited by the platform. */
-    suspend fun discover(email: String): DiscoverResponse = http.post("v1/auth/discover") {
-        contentType(ContentType.Application.Json)
-        setBody(DiscoverRequest(email))
-    }.body()
-
     /** The user and every organisation they may open. [accessToken] for the first call after sign-in. */
-    suspend fun me(accessToken: String? = null): MeResponse = http.get("v1/me") {
+    suspend fun me(accessToken: String? = null): MeResponse = http.get("api/v1/me") {
         if (accessToken != null) header("Authorization", "Bearer $accessToken")
     }.body()
 
     /** Creates an organisation with the caller as its Owner (adopting a local id: [CreateOrganisationRequest.id]). */
-    suspend fun createOrganisation(request: CreateOrganisationRequest): OrganisationDto = http.post("v1/orgs") {
+    suspend fun createOrganisation(request: CreateOrganisationRequest): OrganisationDto = http.post("api/v1/orgs") {
         contentType(ContentType.Application.Json)
         setBody(request)
     }.body()
@@ -117,7 +115,7 @@ class ApiClient(
      * result is always a suggestion.
      */
     suspend fun draftWithAi(request: AiDraftRequest): AiDraftResponse =
-        http.post("v1/ai/draft") {
+        http.post("api/v1/ai/draft") {
             contentType(ContentType.Application.Json)
             setBody(request)
         }.body()
@@ -130,28 +128,26 @@ class ApiClient(
     fun close() = http.close()
 
     /**
-     * Swaps the refresh token for new tokens at Zitadel. Refused (expired, revoked): the account
-     * ends and the device returns to the local workspace. Network errors leave the session alone,
-     * so the app keeps working offline (contract §2).
+     * The server refused the access token: the kit swaps the refresh token for new ones (rotating).
+     * Refused (expired, revoked, or a sign-in from before 0.3.0, Zitadel's): the account ends and
+     * the device returns to the local workspace. Network errors leave the session alone, so the
+     * app keeps working offline (contract §2).
      */
     private suspend fun refreshSession(): BearerTokens? {
         val holder = sessions ?: return null
-        val client = oidc ?: return null
+        val kit = signIn ?: return null
         val account = holder.account ?: return null
         return try {
-            val tokens = client.refresh(account.refreshToken)
-            val refresh = tokens.refreshToken ?: account.refreshToken
-            holder.updateTokens(tokens.accessToken, refresh, tokens.idToken)
-            BearerTokens(tokens.accessToken, refresh)
-        } catch (e: TokenRefusedException) {
-            holder.endAccount()
+            kit.client(SessionTokens(holder)).accessToken(refused = account.accessToken)
+            holder.account?.let { BearerTokens(it.accessToken, it.refreshToken) }
+        } catch (e: SignedOut) {
             null
         }
     }
 
     internal suspend fun HttpResponse.toApiException(): ApiException {
         val problem = runCatching { json.decodeFromString<Problem>(body<String>()) }.getOrNull()
-        return ApiException(status.value, problem?.detail ?: problem?.title ?: status.description, problem?.title)
+        return ApiException(status.value, problem?.detail ?: problem?.title ?: status.description, problem?.code ?: problem?.title)
     }
 
     /** Requests of other components (sync, attachments) for one organisation. */

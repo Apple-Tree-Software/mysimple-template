@@ -6,10 +6,10 @@ It is the Mobile Auditor's foundation with the auditing taken out: the platform 
 
 | | |
 |---|---|
-| **Reference app** | Mobile Auditor (`boxkutter/mobileauditor`), derived at commit `f384bf9` |
-| **Platform server** | The My Simple ISO platform (`boxkutter/iso`); build settings `platform.baseUrl`, `platform.oidcIssuer` and the app's OIDC client ([platform.md](docs/platform.md#build-settings)) |
+| **Reference app** | Mobile Auditor (`Apple-Tree-Software/mobileauditor`), derived at commit `f384bf9` |
+| **Platform server** | Evolve (`Apple-Tree-Software/evolve`, formerly the My Simple ISO platform); build settings `platform.baseUrl` and the app's sign-in client ([platform.md](docs/platform.md#build-settings)) |
 | **Stack** | Kotlin Multiplatform · Compose Multiplatform · SQLDelight + SQLCipher · Ktor · Android 10+ (iOS later) |
-| **Version** | 0.2.0 ([changelog](docs/template-changelog.md)) |
+| **Version** | 0.3.0 ([changelog](docs/template-changelog.md)) |
 
 ## Start a new app
 
@@ -23,11 +23,11 @@ Then follow [docs/new-app.md](docs/new-app.md): branding, the app's own records 
 
 **Platform connection** (works exactly like the Mobile Auditor)
 - Starts without an account: a local workspace on the phone, nothing sent anywhere.
-- Optional sign-in with a platform account: OIDC with PKCE in the system browser, discovery by email, one redirect scheme per app, refresh at Zitadel, sign-out; offline never signs the user out.
+- Optional sign-in with a platform account: the stack's token scheme (OAuth 2.1 with PKCE in the system browser, rotating refresh tokens) through the shared `mobile-signin` kit, one redirect scheme per app, sign-out that tells the server; offline never signs the user out.
 - Workspaces: the local workspace and the account's organisations; the local workspace can be made an organisation's (adopt or remap).
 - Sync with the platform: outbox sender, change feed applied to the app's registered tables, conflicts, wipe; file attachments.
 - Status page: the account and workspaces, the sync, the app lock, a connection check (DNS, server health, signed-in user) and the local database.
-- AI drafting call (`POST /v1/ai/draft`), only with an account.
+- AI drafting call (`POST /api/v1/ai/draft`), only with an account.
 
 **Local-first data**
 - SQLDelight database encrypted with SQLCipher; keys in the Android Keystore; no backups of secrets.
@@ -76,7 +76,7 @@ The template is kept current as the apps are built: improvements that every app 
 
 | Document | Contents |
 |---|---|
-| [Platform](docs/platform.md) | How an app connects to the My Simple ISO platform (summary; the authoritative contract lives in `boxkutter/iso`) |
+| [Platform](docs/platform.md) | How an app connects to the My Simple ISO platform (summary; the authoritative contract lives in `Apple-Tree-Software/evolve`) |
 | [Conventions](docs/conventions.md) | Modules, adding a feature, database changes, UI, security, tests |
 | [New app](docs/new-app.md) | Creating an app from the template and making it its own |
 | [Keeping current](docs/keeping-current.md) | What belongs in the template; moving changes between the template and the apps |

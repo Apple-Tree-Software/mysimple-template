@@ -133,7 +133,7 @@ class Attachments(
      * holds the same content already, nothing is sent (the platform deduplicates by hash).
      */
     suspend fun upload(orgId: Uuid, bytes: ByteArray, sha256: String, mime: String, name: String?): Uuid {
-        val plan: UploadPlanDto = api.http.post("v1/files/uploads") {
+        val plan: UploadPlanDto = api.http.post("api/v1/files/uploads") {
             header(ORG_HEADER, orgId.toString())
             contentType(ContentType.Application.Json)
             setBody(UploadRequest(sha256, bytes.size.toLong(), mime, name))
@@ -146,7 +146,7 @@ class Attachments(
             check(response.status.isSuccess()) { "storage answered ${response.status.value}" }
             PartDoneDto(part.partNumber, response.headers[HttpHeaders.ETag] ?: error("no ETag from storage"))
         }
-        val result: FileObjectDto = api.http.post("v1/files/uploads/${plan.fileObject.id}/complete") {
+        val result: FileObjectDto = api.http.post("api/v1/files/uploads/${plan.fileObject.id}/complete") {
             header(ORG_HEADER, orgId.toString())
             contentType(ContentType.Application.Json)
             setBody(CompleteRequest(done))
@@ -157,7 +157,7 @@ class Attachments(
 
     /** The plaintext of an AVAILABLE file of the organisation. */
     suspend fun download(orgId: Uuid, fileObjectId: String): ByteArray {
-        val response = api.http.get("v1/files/$fileObjectId/content") { header(ORG_HEADER, orgId.toString()) }
+        val response = api.http.get("api/v1/files/$fileObjectId/content") { header(ORG_HEADER, orgId.toString()) }
         check(response.status.isSuccess()) { "the platform answered ${response.status.value}" }
         return response.readRawBytes()
     }

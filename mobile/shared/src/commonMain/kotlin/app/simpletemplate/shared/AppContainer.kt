@@ -2,11 +2,11 @@ package app.simpletemplate.shared
 
 import app.simpletemplate.shared.auth.AuthRepository
 import app.simpletemplate.shared.auth.DataOwner
-import app.simpletemplate.shared.auth.OidcClient
-import app.simpletemplate.shared.auth.OidcSettings
+import app.simpletemplate.shared.auth.PlatformSignIn
 import app.simpletemplate.shared.auth.Session
 import app.simpletemplate.shared.auth.SessionHolder
 import app.simpletemplate.shared.auth.SessionStore
+import app.simpletemplate.shared.auth.SignInSettings
 import app.simpletemplate.shared.data.AiDrafting
 import app.simpletemplate.shared.data.ItemRepository
 import app.simpletemplate.shared.data.LocalStore
@@ -19,18 +19,16 @@ import app.simpletemplate.shared.sync.SyncEngine
 import app.simpletemplate.shared.sync.WorkspaceAttach
 import app.simpletemplate.shared.sync.WorkspaceSync
 import io.ktor.client.HttpClient
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 /** Wires the shared services together; one per process. The platform supplies the storage. */
 class AppContainer(
     /** The platform's address; editable in debug builds (see [ServerAddress]). */
     val server: ServerAddress,
-    val oidcSettings: OidcSettings,
+    /** This app's registered sign-in client at the platform. */
+    val signInSettings: SignInSettings,
     sessionStore: SessionStore,
     openStore: () -> LocalStore,
     val deviceName: String?,
@@ -40,31 +38,23 @@ class AppContainer(
 ) {
     val sessions = SessionHolder(sessionStore)
 
-    /** Talks to the platform's Zitadel: no bearer token, no organisation header. */
-    val oidc = OidcClient(
-        HttpClient(platformHttpEngine()) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } },
-        oidcSettings,
-        currentIssuer = { server.issuer.value },
-    )
-    val api = ApiClient(server.baseUrl.value, sessions = sessions, oidc = oidc, currentBaseUrl = { server.baseUrl.value })
+    /** Sign-in at the platform (the stack's kit): no bearer token, no organisation header. */
+    val signIn = PlatformSignIn(platformHttpEngine(), signInSettings) { server.baseUrl.value }
+    val api = ApiClient(server.baseUrl.value, sessions = sessions, signIn = signIn, currentBaseUrl = { server.baseUrl.value })
     /** The API's address now. */
     val baseUrl: String get() = server.baseUrl.value
     /** Whose the organisation data on this phone is; another account signing in removes it. */
     val phoneAccounts: PhoneAccounts by lazy { PhoneAccounts(localStore, appEntities()) { files?.delete(it) } }
-    val auth = AuthRepository(api, sessions, oidc, onIssuer = server::issuerFound, phoneAccounts = { phoneAccounts })
+    val auth = AuthRepository(api, sessions, signIn, deviceLabel = deviceName ?: "Phone", phoneAccounts = { phoneAccounts })
 
     /**
-     * Moves to the platform at [input] (debug builds): checks that it answers, then, when an
-     * account is signed in, asks it which sign-in server it uses so refreshes go there.
-     * The address is kept only when the platform answered.
+     * Moves to the platform at [input] (debug builds): checks that it answers first. The address
+     * is kept only when the platform answered; sign-in and refreshes go to it from then on.
      */
     suspend fun changeServer(input: String): HealthStatus {
         val url = normaliseServerAddress(input) ?: throw IllegalArgumentException("Enter an address such as 192.168.1.10:8081")
         val health = ApiClient(url, platformHttpEngine()).health()
         server.change(url)
-        sessions.account?.takeUnless { it.isLocal }?.let { account ->
-            runCatching { api.discover(account.email) }.getOrNull()?.let { server.issuerFound(it.issuer) }
-        }
         return health
     }
 

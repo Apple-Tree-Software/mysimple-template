@@ -70,7 +70,7 @@ data class WipeAck(@SerialName("organisation_ids") val organisationIds: List<Str
 const val DEVICE_HEADER = "X-Device-Id"
 
 suspend fun ApiClient.sync(orgId: Uuid, deviceId: Uuid, request: SyncRequest): SyncResponse =
-    http.post("v1/sync") {
+    http.post("api/v1/sync") {
         organisation(orgId)
         header(DEVICE_HEADER, deviceId.toString())
         contentType(ContentType.Application.Json)
@@ -79,7 +79,7 @@ suspend fun ApiClient.sync(orgId: Uuid, deviceId: Uuid, request: SyncRequest): S
     }.body()
 
 suspend fun ApiClient.wipeAck(orgId: Uuid, deviceId: Uuid, organisationIds: List<String>) {
-    http.post("v1/sync/wipe-ack") {
+    http.post("api/v1/sync/wipe-ack") {
         organisation(orgId)
         header(DEVICE_HEADER, deviceId.toString())
         contentType(ContentType.Application.Json)

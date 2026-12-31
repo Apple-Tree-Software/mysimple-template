@@ -9,10 +9,11 @@ plugins {
  * Platform settings are configuration, not code: a Gradle property (-P… or gradle.properties) or
  * mobile/local.properties (git-ignored, per machine). docs/platform.md lists them:
  *
- *   platform.baseUrl         the platform API              (debug default: the development stack)
- *   platform.oidcIssuer      the platform's Zitadel        (debug default: the development stack)
+ *   platform.baseUrl         the platform API (Evolve's API address; sign-in is there too)
+ *                            (debug default: the development stack)
  *   platform.devCa           the development stack's CA certificate; debug builds trust it
- *   simpletemplate.oidcClientId   this app's own native OIDC client in Zitadel
+ *   simpletemplate.oidcClientId   this app's sign-in client at the platform
+ *                            (default `simpletemplate-android`, registered by Evolve's migration 0104)
  *
  * Release builds have no defaults: a release built without them cannot sign in, rather than
  * reaching the wrong server.
@@ -25,8 +26,8 @@ fun setting(name: String): String? = (project.findProperty(name) as String?) ?: 
 /**
  * The sign-in redirect scheme: one reverse-DNS scheme per app (platform contract §2), so Android
  * never has to choose between two installed apps for the sign-in result. scripts/new-app.sh names
- * it after the app's slug; it must match the redirect URI of the app's native application in the
- * platform's Zitadel (`<scheme>:/oidc/callback`, post-logout `<scheme>:/oidc/logout`).
+ * it after the app's slug; it must match the redirect URI registered for the app's sign-in client
+ * on the platform (`<scheme>:/oidc/callback`; Evolve: `python -m app.cli oauth-client`).
  */
 val oidcScheme = "eu.mysimple.simpletemplate"
 
@@ -89,13 +90,12 @@ android {
         applicationId = "app.simpletemplate"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 5
-        versionName = "0.2.5"
+        versionCode = 6
+        versionName = "0.3.0"
         manifestPlaceholders["oidcScheme"] = oidcScheme
         buildConfigField("String", "OIDC_SCHEME", "\"$oidcScheme\"")
         buildConfigField("String", "BASE_URL", "\"${setting("platform.baseUrl") ?: "https://platform.not-configured.invalid"}\"")
-        buildConfigField("String", "OIDC_ISSUER", "\"${setting("platform.oidcIssuer") ?: "https://auth.not-configured.invalid"}\"")
-        buildConfigField("String", "OIDC_CLIENT_ID", "\"${setting("simpletemplate.oidcClientId") ?: ""}\"")
+        buildConfigField("String", "OIDC_CLIENT_ID", "\"${setting("simpletemplate.oidcClientId") ?: "simpletemplate-android"}\"")
         buildConfigField("boolean", "LOOPBACK_LOCALHOST", "false")
     }
 
@@ -111,7 +111,6 @@ android {
             // The platform's development stack on the developer's computer (iso/deploy,
             // BASE_DOMAIN=mysimple.localhost), reached through adb reverse (mobile/tools/dev-device.sh).
             buildConfigField("String", "BASE_URL", "\"${setting("platform.baseUrl") ?: "https://api.mysimple.localhost"}\"")
-            buildConfigField("String", "OIDC_ISSUER", "\"${setting("platform.oidcIssuer") ?: "https://auth.mysimple.localhost"}\"")
             buildConfigField("boolean", "LOOPBACK_LOCALHOST", "true")
         }
         release {

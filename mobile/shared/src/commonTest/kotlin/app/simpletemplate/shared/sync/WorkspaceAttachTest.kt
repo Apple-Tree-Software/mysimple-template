@@ -6,9 +6,8 @@ import app.simpletemplate.shared.auth.AuthRepository
 import app.simpletemplate.shared.auth.FakeBrowser
 import app.simpletemplate.shared.auth.FakePlatform
 import app.simpletemplate.shared.auth.InMemorySessionStore
-import app.simpletemplate.shared.auth.OidcClient
 import app.simpletemplate.shared.auth.SessionHolder
-import app.simpletemplate.shared.auth.testOidcSettings
+import app.simpletemplate.shared.auth.testSignIn
 import app.simpletemplate.shared.data.ItemRepository
 import app.simpletemplate.shared.data.LockSettings
 import app.simpletemplate.shared.data.UserSettings
@@ -16,9 +15,6 @@ import app.simpletemplate.shared.data.fields
 import app.simpletemplate.shared.data.outboxOps
 import app.simpletemplate.shared.data.testStore
 import app.simpletemplate.shared.domain.Item
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -36,9 +32,9 @@ class WorkspaceAttachTest {
     private val platform = FakePlatform()
     private val sessionStore = InMemorySessionStore()
     private val sessions = SessionHolder(sessionStore)
-    private val oidc = OidcClient(HttpClient(platform.engine) { install(ContentNegotiation) { json(Json { ignoreUnknownKeys = true }) } }, testOidcSettings)
-    private val api = ApiClient("https://api.test", platform.engine, sessions, oidc)
-    private val auth = AuthRepository(api, sessions, oidc)
+    private val signIn = testSignIn(platform)
+    private val api = ApiClient("https://api.test", platform.engine, sessions, signIn)
+    private val auth = AuthRepository(api, sessions, signIn)
     private val store = testStore()
     private val attach = WorkspaceAttach(store, api, sessions, auth)
 
@@ -51,7 +47,7 @@ class WorkspaceAttachTest {
         // A local-only column naming the user, as an app's own table might have
         store.driver.execute(null, "CREATE TABLE note (id TEXT PRIMARY KEY, owner_org_id TEXT, author_user_id TEXT)", 0)
         store.driver.execute(null, "INSERT INTO note VALUES ('n1', '${local.organisationId}', '${local.userId}')", 0)
-        auth.signIn("ada@example.com", FakeBrowser(platform))
+        auth.signIn(FakeBrowser(platform))
         return local to item
     }
 
@@ -62,7 +58,7 @@ class WorkspaceAttachTest {
 
         val report = attach.adopt()
 
-        val created = platform.requests.single { it.startsWith("POST api.test/v1/orgs ") }
+        val created = platform.requests.single { it.startsWith("POST api.test/api/v1/orgs ") }
         assertTrue("Bearer access-1" in created)
         assertEquals(local.organisationId, report.organisation.organisationId)
         assertEquals("Ada's practice", report.organisation.name)

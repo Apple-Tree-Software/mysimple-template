@@ -13,13 +13,13 @@ import kotlinx.serialization.json.buildJsonObject
  * (My Simple ISO ADR 0022 §2, ADR 0030 §3). Pure Kotlin, no database and no platform code, so
  * every app made from the template rates a risk exactly as the server does.
  *
- * It is a port of `server/app/modules/risk_framework/scoring.py` in boxkutter/iso and is tested
+ * It is a port of `server/app/modules/risk_framework/scoring.py` in Apple-Tree-Software/evolve and is tested
  * against a byte-identical copy of the server's fixtures (`commonTest/fixtures/risk_scoring`,
  * see RiskScoringFixturesTest). Change the fixtures on the server first, copy them here with
  * `scripts/risk-fixtures-manifest.sh --sync`, then change both engines until both pass.
  *
  * A methodology's `definition` and a rating's input are the platform's JSON (the methodology
- * comes from `GET /v1/orgs/{org_id}/risk/methodologies/published`); integers only.
+ * comes from `GET /api/v1/risk/methodologies/published` with `Workspace-Id`); integers only.
  *
  * Under the framework's risk criteria (ADR 0031, the published methodology's `criteria`), [rate]
  * scores on the methodology and then on the criteria's core grid: the result's level is the

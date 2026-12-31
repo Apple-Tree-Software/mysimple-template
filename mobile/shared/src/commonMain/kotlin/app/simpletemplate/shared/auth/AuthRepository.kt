@@ -1,27 +1,30 @@
 package app.simpletemplate.shared.auth
 
 import app.simpletemplate.shared.ApiClient
+import app.simpletemplate.shared.ApiException
 import app.simpletemplate.shared.MeResponse
 import app.simpletemplate.shared.sync.PhoneAccounts
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+import software.appletree.signin.SignInError
+import software.appletree.signin.Tokens
 import kotlin.uuid.Uuid
 
 /**
- * The local workspace (no account), sign-in through the platform's Zitadel, the organisation
- * workspaces of the account, and sign-out (platform contract §2, §3.2). Signing out keeps local
- * data (it is scoped by organisation) and returns to the local workspace if there is one.
- * Signing in as another account removes the previous account's organisation workspaces from the
- * phone ([PhoneAccounts]); the local workspace stays.
+ * The local workspace (no account), sign-in to the platform (the stack's token scheme through
+ * [PlatformSignIn]), the organisation workspaces of the account, and sign-out (platform contract
+ * §2, §3.2). Signing out keeps local data (it is scoped by organisation) and returns to the local
+ * workspace if there is one. Signing in as another account removes the previous account's
+ * organisation workspaces from the phone ([PhoneAccounts]); the local workspace stays.
  */
 class AuthRepository(
     private val api: ApiClient,
     private val sessions: SessionHolder,
-    private val oidc: OidcClient,
-    /** The sign-in server the platform named; it may differ from the build's (a moved dev server). */
-    private val onIssuer: (String) -> Unit = {},
+    private val signIn: PlatformSignIn,
+    /** What the server lists this phone as among the person's signed-in devices. */
+    private val deviceLabel: String = "Phone",
     /** The organisation data on this phone and whose it is (none in tests that do not need it). */
     private val phoneAccounts: (() -> PhoneAccounts)? = null,
 ) {
@@ -33,29 +36,41 @@ class AuthRepository(
     /** The local workspace, if one was set up on this phone. */
     val local: Session? get() = sessions.local
 
+    /** A sign-in that stopped for a decision about another account's unsent changes ([UnsentChangesException]). */
+    private var held: Tokens? = null
+
     /** Starts using the app without an account: the user and their organisation, on this phone. */
     fun startLocal(name: String, organisation: String, timezone: String): Session =
         localSession(name, organisation, timezone).also { sessions.setLocal(it) }
 
     /**
-     * Signs in: discover the Zitadel organisation for [email], authorize in the system browser,
-     * exchange the code, read the memberships. Opens the first organisation workspace; with no
-     * membership the local workspace stays open and [SignInResult.workspaces] is empty (the
-     * caller offers to make an organisation of the local workspace: WorkspaceAttach).
+     * Signs in: the platform's sign-in page in the system browser (the person types nothing in the
+     * app), the code exchanged for tokens, the memberships read. Opens the first organisation
+     * workspace; with no membership the local workspace stays open and [SignInResult.workspaces] is
+     * empty (the caller offers to make an organisation of the local workspace: WorkspaceAttach).
      *
      * Signing in as another account than the one the phone's organisation data belongs to
      * removes that data (the local workspace stays). If some of it was not sent, nothing is
-     * signed in and [UnsentChangesException] says whose it is, unless [discardUnsent].
+     * signed in and [UnsentChangesException] says whose it is, unless [discardUnsent]; the tokens
+     * are kept for the next call, so deciding does not open the browser again ([forgetSignIn]).
+     * [prompt] `login` makes the sign-in page ask again even if the browser is signed in (another
+     * person signing in on this phone).
      */
-    suspend fun signIn(email: String, browser: OidcBrowser, discardUnsent: Boolean = false): SignInResult {
-        val hint = email.trim()
-        val found = api.discover(hint)
-        onIssuer(found.issuer)
-        val zitadelOrg = found.organisationId
-        val tokens = authorize(browser, zitadelOrg, hint, reauthenticate = false)
-        val me = api.me(tokens.accessToken)
+    suspend fun signIn(browser: OidcBrowser, discardUnsent: Boolean = false, prompt: String? = null): SignInResult {
+        if (prompt != null) held = null
+        val reused = held != null
+        val tokens = held ?: authorize(browser, prompt)
+        held = tokens
+        val me = try {
+            api.me(tokens.access)
+        } catch (e: ApiException) {
+            held = null
+            if (reused && e.status == 401) return signIn(browser, discardUnsent, prompt) // the kept sign-in ran out
+            throw e
+        }
         val workspaces = me.workspaces()
         handOver(me.user.id.toString(), me.user.name, me.user.email, workspaces, discardUnsent)
+        held = null
         val base = Session(
             userId = me.user.id,
             email = me.user.email,
@@ -63,11 +78,10 @@ class AuthRepository(
             organisationId = workspaces.firstOrNull()?.organisationId ?: me.user.id,
             organisationName = workspaces.firstOrNull()?.name ?: me.user.name,
             organisationTimezone = workspaces.firstOrNull()?.timezone ?: (local?.organisationTimezone ?: "UTC"),
-            accessToken = tokens.accessToken,
-            refreshToken = tokens.refreshToken ?: "",
-            idToken = tokens.idToken ?: "",
+            accessToken = tokens.access,
+            refreshToken = tokens.refresh,
+            expiresAt = tokens.expiresAt,
             workspaces = workspaces,
-            zitadelOrgId = zitadelOrg,
         )
         if (workspaces.isEmpty()) {
             sessions.saveAccountOnly(base)
@@ -78,14 +92,9 @@ class AuthRepository(
         return SignInResult(base, workspaces)
     }
 
-    /**
-     * Before the sign-in page opens: the account whose unsent changes signing in with [email]
-     * would discard, or null (see [unsentBeforeSignIn]).
-     */
-    suspend fun unsentChangesOfAnother(email: String): DataOwner? {
-        // Opening the phone's database is not for the main thread
-        val accounts = withContext(Dispatchers.IO) { phoneAccounts?.invoke() } ?: return null
-        return unsentBeforeSignIn(accounts.owner(), email, accounts.workspaces(sessions.local?.organisationId))
+    /** The person cancelled after [UnsentChangesException]: the sign-in it held is dropped. */
+    fun forgetSignIn() {
+        held = null
     }
 
     /** The organisation data on this phone passes to the account signing in (see [accountChange]). */
@@ -104,26 +113,24 @@ class AuthRepository(
     }
 
     /**
-     * A fresh sign-in for an approval (contract §2: within five minutes): Zitadel asks for the
-     * password again and the new ID token is kept for `X-Id-Token`.
+     * A fresh sign-in for an approval (contract §2: within five minutes; the server answers
+     * `403 reauthentication_required`): the sign-in page asks again (`prompt=login`) and the new
+     * tokens count as a sign-in made just now.
      */
-    suspend fun reauthenticate(browser: OidcBrowser): String {
-        val account = sessions.account ?: error("Not signed in")
-        val tokens = authorize(browser, account.zitadelOrgId, account.email, reauthenticate = true)
-        sessions.updateTokens(tokens.accessToken, tokens.refreshToken ?: account.refreshToken, tokens.idToken)
+    suspend fun reauthenticate(browser: OidcBrowser) {
+        sessions.account ?: error("Not signed in")
+        val client = signIn.client(SessionTokens(sessions))
+        val pending = client.begin(prompt = "login")
+        client.complete(pending, browser.authorize(pending.url), deviceLabel)
         api.sessionChanged()
-        return tokens.idToken ?: ""
     }
 
-    private suspend fun authorize(browser: OidcBrowser, zitadelOrg: String?, hint: String?, reauthenticate: Boolean): OidcTokens {
-        val pending = newSignIn(oidc.discovery(), oidc.settings, zitadelOrg, hint, reauthenticate)
-        val callback = browser.authorize(pending.url)
-        val code = authorizationCode(callback, pending, oidc.settings)
-        val tokens = oidc.exchange(code, pending)
-        if (tokens.idToken != null && idTokenClaim(tokens.idToken, "nonce") != pending.nonce) {
-            throw OidcException("invalid_nonce", "The sign-in answer does not match this attempt")
-        }
-        return tokens
+    private suspend fun authorize(browser: OidcBrowser, prompt: String?): Tokens {
+        val store = HeldTokens()
+        val client = signIn.client(store)
+        val pending = client.begin(prompt)
+        client.complete(pending, browser.authorize(pending.url), deviceLabel)
+        return store.tokens ?: throw SignInError("The server sent no sign-in tokens.")
     }
 
     /** Opens one of the account's organisations. */
@@ -138,7 +145,7 @@ class AuthRepository(
     }
 
     /**
-     * Refreshes the account's workspaces from `GET /v1/me` (an invitation accepted on the web).
+     * Refreshes the account's workspaces from `GET /api/v1/me` (an invitation accepted on the web).
      * A workspace that is no longer listed stays open until its sync receives the platform's
      * wipe for it (contract §5), which then removes it ([workspaceRemoved]).
      */
@@ -182,11 +189,13 @@ class AuthRepository(
 
     /**
      * Ends the account on this device; its data stays on the phone (and stays this account's:
-     * another account signing in removes it). Back to the local workspace.
+     * another account signing in removes it). Back to the local workspace. The server is told
+     * (the device signed out) when it can be reached; offline, the account still ends here.
      */
-    fun signOut() {
+    suspend fun signOut() {
         if (sessions.account == null) return
-        sessions.endAccount()
+        runCatching { signIn.client(SessionTokens(sessions)).signOut() }
+        if (sessions.account != null) sessions.endAccount()
         api.sessionChanged()
     }
 }

@@ -16,7 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlin.uuid.Uuid
 
 /**
- * A scripted platform: each POST /v1/sync gets the next answer; requests are kept. Other paths
+ * A scripted platform: each POST /api/v1/sync gets the next answer; requests are kept. Other paths
  * go to [other] (404 by default).
  */
 internal class ScriptedPlatform {
@@ -34,7 +34,7 @@ internal class ScriptedPlatform {
     private suspend fun MockRequestHandleScope.handle(request: HttpRequestData) = run {
         val body = request.body.toByteArray().decodeToString()
         when (request.url.encodedPath) {
-            "/v1/sync" -> {
+            "/api/v1/sync" -> {
                 val parsed = json.decodeFromString<SyncRequest>(body)
                 requests += request to parsed
                 if (refuseEveryDevice || request.headers["X-Device-Id"] in othersDevices) return@run respond(
@@ -43,7 +43,7 @@ internal class ScriptedPlatform {
                 )
                 respond(answers.removeFirst()(parsed), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
             }
-            "/v1/sync/wipe-ack" -> {
+            "/api/v1/sync/wipe-ack" -> {
                 wipeAcks += request to json.decodeFromString<WipeAck>(body).organisationIds
                 respond("", HttpStatusCode.NoContent)
             }

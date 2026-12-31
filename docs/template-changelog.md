@@ -2,6 +2,25 @@
 
 What changed in the template, newest first, and what an app made from an earlier version has to do to take each change. See [keeping-current.md](keeping-current.md).
 
+## 0.3.0 — sign-in with the stack's kit, calls on `/api/v1` with `Workspace-Id` (every app must take it)
+
+The platform is Evolve (formerly My Simple ISO; `Apple-Tree-Software/evolve`), which since release 1.2.10 signs phones in with the stack's one token scheme (Evolve ADR 0121) and answers on `/api/v1` with the organisation in `Workspace-Id` (Evolve ADR 0119). The old `/v1` paths, `X-Org-Id` and Zitadel sign-ins keep working for phones already installed, so an app may take this when it next ships; a phone updated to it keeps its data and signs in once more.
+
+- **Sign-in** is the shared kit `stack/shared/mobile-signin` (`software.appletree.signin`): `SignIn.kt` copied to `mobile/shared/src/commonMain/kotlin/software/appletree/signin/`, `SignIn.jvm.kt` to `mobile/shared/src/androidMain/kotlin/software/appletree/signin/`. Never edit them in the app; the stack's `bin/check-shared` keeps them identical.
+- **`auth/PlatformSignIn.kt`** (new): the paths (`/admin/oauth/authorize`, `/api/v1/oauth/token`, `/api/v1/oauth/revoke`), `scope=read write`, `SignInSettings(clientId, redirectUri)`, and the token store over the session (`SessionTokens`; `HeldTokens` during a sign-in).
+- **`auth/Oidc.kt`** keeps only `OidcBrowser`; `OidcSettings`, `OidcClient`, PKCE and discovery are gone (with `SecureRandom.android.kt` and `OidcTest`). `ApiClient.discover` and `DiscoverRequest`/`DiscoverResponse` are gone.
+- **`AuthRepository`**: `signIn(browser, discardUnsent, prompt)` takes no email (the platform's page asks for it); when another account's unsent changes stop a sign-in, its tokens are held so deciding does not open the browser again (`forgetSignIn` on cancel). `reauthenticate` uses `prompt=login` and returns nothing. `signOut` is `suspend` and tells the server (`revoke`, best effort). `unsentChangesOfAnother(email)` is gone (no email before sign-in).
+- **`Session.expiresAt`** (new, default 0); `idToken` and `zitadelOrgId` are kept for stored sessions but unused. `ServerAddress` has no issuer (`SavedServerAddress.issuer` is read and dropped).
+- **`ApiClient`**: `ORG_HEADER` is `Workspace-Id`; every call is under `api/v1/`; a refused access token is refreshed through the kit (`SignedOut`: the account ends); `Problem.code` is read first (`ApiException.title` holds the code, as before).
+- **Build**: `platform.oidcIssuer` and `BuildConfig.OIDC_ISSUER` are gone; `<slug>.oidcClientId` defaults to `<slug>-android`. `LoginScreen` has no email field.
+- Tests: `AuthRepositoryTest`, `WorkspaceAttachTest`, `ServerAddressTest`, the sync and attachment tests on the new paths and header; the fake platform answers the token scheme. Version 0.3.0 (code 6).
+
+To take it, in any app made from an earlier version:
+
+1. Copy the kit's two files (above) and `auth/PlatformSignIn.kt`; delete `SecureRandom.android.kt` and the OIDC parts of `auth/Oidc.kt`.
+2. Port `AuthRepository`, `ApiClient`, `AppContainer`, `Session`, `ServerAddress`, `LoginScreen`, the Android `Application` and `build.gradle.kts` as in this change; change the app's own calls from `v1/...` to `api/v1/...` (an organisation's `v1/orgs/{org_id}/<rest>` becomes `api/v1/<rest>` with `Workspace-Id`).
+3. Register the app's client on the platform (`python -m app.cli oauth-client <slug>-android --redirect eu.mysimple.<slug>:/oidc/callback`), and add the app to the stack's `bin/check-shared` (`MOBILE_SIGNIN_APPS`).
+
 ## 0.2.5 — sync: changes made before a sync are sent as a chain (fix; every app should take it)
 
 Ported from My Simple Auditor (its commit `6747708`). A record's local `version` moves only when the platform accepts a change, and the platform compares an operation's `base_version` strictly with its current version. The outbox based every UPDATE and DELETE on the row's version, so a second edit made offline, an edit after an unsent CREATE, or several operations queued for one change (for example the steps of a status path) came back from the platform as false CONFLICTs.

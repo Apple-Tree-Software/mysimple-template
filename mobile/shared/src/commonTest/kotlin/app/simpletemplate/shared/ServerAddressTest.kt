@@ -23,24 +23,22 @@ class ServerAddressTest {
     }
 
     @Test
-    fun aChangedAddressAndTheIssuerThePlatformNamedAreKept() {
+    fun aChangedAddressIsKept() {
         val store = MemoryStore()
-        val server = ServerAddress(store, "https://api.default", "https://auth.default", editable = true)
+        val server = ServerAddress(store, "https://api.default", editable = true)
         server.change("192.168.1.10:8081")
-        server.issuerFound("http://192.168.1.10:8082/")
-        assertEquals(SavedServerAddress("http://192.168.1.10:8081", "http://192.168.1.10:8082"), store.saved)
+        assertEquals(SavedServerAddress("http://192.168.1.10:8081"), store.saved)
 
-        val again = ServerAddress(store, "https://api.default", "https://auth.default", editable = true)
+        val again = ServerAddress(store, "https://api.default", editable = true)
         assertEquals("http://192.168.1.10:8081", again.baseUrl.value)
-        assertEquals("http://192.168.1.10:8082", again.issuer.value)
     }
 
     @Test
     fun aReleaseBuildKeepsItsOwnAddress() {
+        // An address saved by a version before 0.3.0 (with its Zitadel issuer) is read as before.
         val store = MemoryStore(SavedServerAddress("http://192.168.1.10:8081", "http://192.168.1.10:8082"))
-        val server = ServerAddress(store, "https://api.default", "https://auth.default", editable = false)
+        val server = ServerAddress(store, "https://api.default", editable = false)
         assertEquals("https://api.default", server.baseUrl.value)
-        assertEquals("https://auth.default", server.issuer.value)
         assertFailsWith<IllegalStateException> { server.change("192.168.1.11:8081") }
     }
 }

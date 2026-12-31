@@ -33,12 +33,14 @@ data class Session(
     val organisationTimezone: String,
     val accessToken: String,
     val refreshToken: String,
-    /** The latest ID token: proof of a recent sign-in for approvals (contract §2, `X-Id-Token`). */
+    /** Kept from sign-ins before 0.3.0 (Zitadel's ID token); unused. */
     val idToken: String = "",
     /** Every organisation of the account, for the workspace switcher. */
     val workspaces: List<Workspace> = emptyList(),
-    /** The Zitadel organisation the account signs in to (from discover), for re-authentication. */
+    /** Kept from sign-ins before 0.3.0 (the Zitadel organisation); unused. */
     val zitadelOrgId: String = "",
+    /** When the access token ends (epoch seconds; 0: not known, refreshed when the server refuses it). */
+    val expiresAt: Long = 0,
 ) {
     val tenant: Tenant get() = Tenant(organisationId)
 
@@ -52,8 +54,8 @@ data class Session(
         organisationTimezone = workspace.timezone,
     )
 
-    fun withTokens(access: String, refresh: String, id: String?) =
-        copy(accessToken = access, refreshToken = refresh, idToken = id ?: idToken)
+    fun withTokens(access: String, refresh: String, expires: Long) =
+        copy(accessToken = access, refreshToken = refresh, expiresAt = expires)
 }
 
 /** A new local workspace: the user and their organisation, on this phone only. */
@@ -104,11 +106,11 @@ class SessionHolder(private val store: SessionStore) {
     }
 
     /** Fresh tokens for the account; the open workspace keeps its organisation. */
-    internal fun updateTokens(access: String, refresh: String, id: String?) {
+    internal fun updateTokens(access: String, refresh: String, expires: Long) {
         val account = account ?: return
-        val updated = account.withTokens(access, refresh, id)
+        val updated = account.withTokens(access, refresh, expires)
         store.saveAccount(updated)
-        current?.takeUnless { it.isLocal }?.let { set(it.withTokens(access, refresh, id)) }
+        current?.takeUnless { it.isLocal }?.let { set(it.withTokens(access, refresh, expires)) }
     }
 
     /** The account has ended: forget it and fall back to the local workspace (or nothing). */

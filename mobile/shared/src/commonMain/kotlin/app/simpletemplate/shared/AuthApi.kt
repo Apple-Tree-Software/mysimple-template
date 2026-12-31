@@ -4,17 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.uuid.Uuid
 
-// Wire types of /v1/auth/discover, /v1/me and POST /v1/orgs (platform contract §2, §3).
-
-@Serializable
-data class DiscoverRequest(val email: String)
-
-/** Which Zitadel organisation an email signs in to (a customer's verified domain, else Individuals). */
-@Serializable
-data class DiscoverResponse(
-    val issuer: String,
-    @SerialName("organisation_id") val organisationId: String,
-)
+// Wire types of GET /api/v1/me and POST /api/v1/orgs (platform contract §2, §3).
 
 @Serializable
 data class UserDto(val id: Uuid, val email: String, val name: String)
@@ -54,9 +44,12 @@ data class CreateOrganisationRequest(
     val timezone: String,
 )
 
-/** RFC 9457 problem details, the server's error format. */
+/**
+ * RFC 9457 problem details, the server's error format. On `/api/v1` the machine-readable code is
+ * [code] (and [title] reads as words); the old paths put the code in [title].
+ */
 @Serializable
-internal data class Problem(val title: String? = null, val detail: String? = null)
+internal data class Problem(val title: String? = null, val detail: String? = null, val code: String? = null)
 
 /**
  * The server answered with an error status. [detail] is the server's explanation, [title] its

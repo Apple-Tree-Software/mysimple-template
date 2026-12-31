@@ -29,23 +29,23 @@ class AttachmentsTest {
     private val stored = mutableListOf<ByteArray>()
 
     private val platform = MockEngine { request ->
-        requests += "${request.method.value} ${request.url.encodedPath} ${request.headers["X-Org-Id"]}"
+        requests += "${request.method.value} ${request.url.encodedPath} ${request.headers["Workspace-Id"]}"
         val json = headersOf(HttpHeaders.ContentType, "application/json")
         when (request.url.encodedPath) {
-            "/v1/files/uploads" -> respond(
+            "/api/v1/files/uploads" -> respond(
                 """{"file_object":{"id":"$fileObject","status":"PENDING"},"upload":{"upload_id":"u1","part_size":200,
                    "parts":[{"part_number":1,"url":"https://storage.test/p1"},{"part_number":2,"url":"https://storage.test/p2"}]}}""",
                 HttpStatusCode.OK, json,
             )
-            "/v1/files/uploads/$fileObject/complete" -> respond("""{"id":"$fileObject","status":"AVAILABLE"}""", HttpStatusCode.OK, json)
-            "/v1/files/$fileObject/content" -> respond(bytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
+            "/api/v1/files/uploads/$fileObject/complete" -> respond("""{"id":"$fileObject","status":"AVAILABLE"}""", HttpStatusCode.OK, json)
+            "/api/v1/files/$fileObject/content" -> respond(bytes, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/jpeg"))
             else -> respondError(HttpStatusCode.NotFound)
         }
     }
     private val storage = HttpClient(MockEngine { request ->
         check(request.method == HttpMethod.Put)
         assertNull(request.headers[HttpHeaders.Authorization], "storage gets no platform credentials")
-        assertNull(request.headers["X-Org-Id"])
+        assertNull(request.headers["Workspace-Id"])
         stored += request.body.toByteArray()
         respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ETag, "\"e${stored.size}\""))
     })
@@ -74,7 +74,7 @@ class AttachmentsTest {
         assertEquals(1, first.uploaded)
         assertEquals(emptyList(), first.problems)
         assertContentEquals(bytes, stored[0] + stored[1])
-        assertEquals(listOf("POST /v1/files/uploads $org", "POST /v1/files/uploads/$fileObject/complete $org"), requests)
+        assertEquals(listOf("POST /api/v1/files/uploads $org", "POST /api/v1/files/uploads/$fileObject/complete $org"), requests)
         assertEquals(0, second.uploaded)
     }
 
